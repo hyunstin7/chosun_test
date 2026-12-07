@@ -13,9 +13,9 @@
   h3 { font-size: 16px; line-height: 1.65; margin-bottom: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
   #question.code-question { font-family: Consolas, 'D2Coding', 'Malgun Gothic', monospace; font-size: 14px; background: #f7f9fc; border-radius: 10px; padding: 14px; line-height: 1.65; }
   .btn-group { display: flex; gap: 8px; flex-wrap: wrap; }
-  select, button { font-family: inherit; font-size: 14px; border-radius: 10px; border: 1px solid #ddd; padding: 10px; }
+  select, button, input { font-family: inherit; font-size: 14px; border-radius: 10px; border: 1px solid #ddd; padding: 10px; }
   button { cursor: pointer; }
-  button:focus-visible, select:focus-visible { outline: 3px solid #4a90e2; outline-offset: 2px; }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px solid #4a90e2; outline-offset: 2px; }
   #subjectSelect { min-width: 0; max-width: 100%; }
   #noteSubjectSelect { min-width: 0; max-width: 56%; }
   #startBtn { background: #4CAF50; color: white; border: none; font-weight: bold; }
@@ -38,6 +38,9 @@
   .choice-part { min-width: 0; }
   .choice-part-label { display: block; color: #637388; font-size: 12px; font-weight: 600; margin-bottom: 3px; }
   .choice-part-value { display: block; font-family: Consolas, 'D2Coding', 'Malgun Gothic', monospace; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #shortAnswerForm label { display: block; margin-bottom: 8px; font-size: 14px; }
+  #shortAnswerInput { flex: 1; min-width: 0; font-size: 16px; }
+  #shortAnswerFeedback { color: #b42318; font-size: 14px; margin-top: 8px; }
   #explanation { display: none; white-space: normal; overflow-wrap: anywhere; margin-top: 16px; padding: 15px; border-radius: 10px; font-size: 14px; line-height: 1.7; }
   .ex-wrong { background: #fff3f3; border-left: 5px solid #e74c3c; }
   .ex-correct { background: #f0fff4; border-left: 5px solid #2ecc71; }
@@ -91,6 +94,14 @@
     <pre id="codeSnippet" style="display:none;" aria-label="빈칸이 있는 예시 코드"></pre>
     <div id="choiceInstructions" style="display:none;">빈칸 <b>【1】 → 【2】 → 【3】</b>에 들어갈 내용의 <b>올바른 조합 하나</b>를 고르세요.</div>
     <div id="choices" role="group" aria-label="정답 보기"></div>
+    <form id="shortAnswerForm" hidden>
+      <label for="shortAnswerInput">주관식 답안</label>
+      <div class="btn-group">
+        <input id="shortAnswerInput" type="text" autocomplete="off" aria-describedby="shortAnswerFeedback">
+        <button id="shortAnswerSubmit" type="submit">답안 제출</button>
+      </div>
+      <p id="shortAnswerFeedback" role="status" hidden></p>
+    </form>
     <div id="explanation" aria-live="polite"></div>
     <button id="nextBtn" type="button">다음 문제 →</button>
   </div>
@@ -116,7 +127,6 @@
 <script>
 'use strict';
 
-// 객관식 UI: 코드 빈칸도 보기 조합을 선택합니다. 답안 입력창은 사용하지 않습니다.
 let questions = [], TOTAL = 0;
 let mainSet = [], wrongSet = [], idx = 0;
 let sessionCorrect = 0, sessionWrong = 0;
@@ -142,6 +152,10 @@ const quizCard = document.getElementById('quizCard');
 const statusEl = document.getElementById('status');
 const qEl = document.getElementById('question');
 const cEl = document.getElementById('choices');
+const shortAnswerForm = document.getElementById('shortAnswerForm');
+const shortAnswerInput = document.getElementById('shortAnswerInput');
+const shortAnswerSubmit = document.getElementById('shortAnswerSubmit');
+const shortAnswerFeedback = document.getElementById('shortAnswerFeedback');
 const codeSnippet = document.getElementById('codeSnippet');
 const choiceInstructions = document.getElementById('choiceInstructions');
 const exEl = document.getElementById('explanation');
@@ -176,7 +190,10 @@ function getCompletedCode(q) {
   const parts = q.choiceParts[q.a];
   return q.code.replace(/【([123])】/g, (_, digit) => parts[Number(digit) - 1]);
 }
-function getAnswerText(q) { return q.c[q.a]; }
+function getAnswerText(q) { return q.type === 'short' ? q.answers[0] : q.c[q.a]; }
+function normalizeShortAnswer(value) {
+  return value.normalize('NFKC').toLowerCase().replace(/\s+/gu, '');
+}
 function getExplanationText(q) {
   return Array.isArray(q.ex) ? (q.ex[q.a] || '등록된 해설이 없습니다.')
     : (typeof q.ex === 'string' ? q.ex : '등록된 해설이 없습니다.');
@@ -229,6 +246,11 @@ function resetUI() {
   questionResolved = false;
   currentMappedChoices = [];
   cEl.replaceChildren();
+  shortAnswerForm.hidden = true;
+  shortAnswerForm.onsubmit = null;
+  shortAnswerInput.value = '';
+  shortAnswerInput.disabled = shortAnswerSubmit.disabled = false;
+  shortAnswerFeedback.hidden = true;
   codeSnippet.replaceChildren(); codeSnippet.style.display = 'none';
   choiceInstructions.style.display = 'none';
   exEl.replaceChildren(); exEl.style.display = 'none'; exEl.className = '';
@@ -254,6 +276,15 @@ function loadQuestion() {
   const q = mainSet[idx];
   qEl.textContent = q.q;
   qEl.classList.toggle('code-question', Boolean(q.codeQuestion) && !q.code);
+  if (q.type === 'short' && Array.isArray(q.answers) && q.answers.length) {
+    shortAnswerForm.hidden = false;
+    shortAnswerForm.onsubmit = event => {
+      event.preventDefault();
+      checkShortAnswer(q);
+    };
+    updateStatus();
+    return;
+  }
   if (q.type !== 'mc' || !Array.isArray(q.c) || !Number.isInteger(q.a)) {
     qEl.textContent = '지원하지 않는 문제 형식입니다. 최신 questions3.js를 함께 적용해 주세요.';
     return;
@@ -300,8 +331,7 @@ function checkMC(selected, q, allMapped) {
     if (allMapped[i].isAns) button.classList.add('correct-ans');
     if (allMapped[i] === selected && !selected.isAns) button.classList.add('wrong-ans');
   });
-  exEl.className = selected.isAns ? 'ex-correct' : 'ex-wrong';
-  exEl.appendChild(node('p', 'result-heading', selected.isAns ? '정답입니다! ✨' : '틀렸습니다. 정답과 해설을 확인하세요.'));
+  showResult(selected.isAns);
   if (isCodeBlankMC(q)) {
     exEl.append(node('b', 'section-heading', '정답 조합'), node('pre', 'answer-code', getAnswerText(q)));
     exEl.append(node('b', 'section-heading', '완성 코드'), node('pre', 'answer-code', getCompletedCode(q)));
@@ -313,14 +343,40 @@ function checkMC(selected, q, allMapped) {
       node('p', 'choice-explanation-text', item.explanation));
     exEl.appendChild(block);
   });
-  exEl.style.display = 'block';
-  if (!selected.isAns) { recordWrong(q); wrongSet.push(q); }
   finishQ(q, selected.isAns);
+}
+function checkShortAnswer(q) {
+  if (questionResolved || mainSet[idx] !== q) return;
+  const submitted = normalizeShortAnswer(shortAnswerInput.value);
+  if (!submitted) {
+    shortAnswerFeedback.textContent = '답안을 입력해 주세요.';
+    shortAnswerFeedback.hidden = false;
+    shortAnswerInput.focus();
+    return;
+  }
+  const isCorrect = q.answers.some(answer => normalizeShortAnswer(answer) === submitted);
+  shortAnswerInput.disabled = shortAnswerSubmit.disabled = true;
+  shortAnswerFeedback.hidden = true;
+  showResult(isCorrect);
+  exEl.append(node('b', 'section-heading', '정답'), node('p', '', getAnswerText(q)),
+    node('b', 'section-heading', '해설'), node('p', '', getExplanationText(q)));
+  finishQ(q, isCorrect);
+}
+function showResult(isCorrect) {
+  exEl.className = isCorrect ? 'ex-correct' : 'ex-wrong';
+  exEl.appendChild(node('p', 'result-heading', isCorrect ? '정답입니다! ✨' : '틀렸습니다. 정답과 해설을 확인하세요.'));
 }
 function finishQ(q, isCorrect) {
   if (questionResolved || mainSet[idx] !== q) return;
   questionResolved = true;
-  if (isCorrect) sessionCorrect++; else sessionWrong++;
+  if (isCorrect) {
+    sessionCorrect++;
+  } else {
+    sessionWrong++;
+    recordWrong(q);
+    wrongSet.push(q);
+  }
+  exEl.style.display = 'block';
   nextBtn.style.display = 'block';
   nextBtn.onclick = () => {
     if (!questionResolved || mainSet[idx] !== q) return;

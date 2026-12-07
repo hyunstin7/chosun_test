@@ -2,8 +2,9 @@
   "structure": {
     "result": "PASS",
     "subjects": 6,
-    "total": 180,
-    "allMultipleChoice": true,
+    "total": 181,
+    "multipleChoice": 172,
+    "shortAnswer": 9,
     "nexacro": 30,
     "codeBlankMultipleChoice": 23,
     "supplemental": 7,
@@ -13,8 +14,9 @@
     "externalScripts": [
       "./quiz/questions3.js"
     ],
-    "answerInputElements": 0
+    "answerInputElements": 1
   },
+  "historyScope": "regression과 browser는 넥사크로 객관식 전환 당시 180문항의 검증 기록입니다.",
   "regression": {
     "result": "PASS",
     "otherQuestionsUnchanged": 150,
